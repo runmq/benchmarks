@@ -13,8 +13,8 @@
 
 import { RunMQ } from 'runmq';
 import { Queue, Worker } from 'bullmq';
-import type { ScenarioResult, BenchmarkConfig } from '../types.js';
-import { generatePayload, forceGC, sleep } from '../types.js';
+import type { ScenarioResult, BenchmarkConfig, MetricGroup } from '../types.js';
+import { generatePayload, forceGC, sleep, isLibEnabled } from '../types.js';
 
 const TOTAL_MESSAGES = 100_000;
 const noop = () => {};
@@ -116,44 +116,49 @@ export async function run(
   _bullmq: unknown,
   config: BenchmarkConfig,
 ): Promise<ScenarioResult> {
-  forceGC();
-  await sleep(1000);
-  console.log('  [reliability] RunMQ basic...');
-  const runmqBasic = await runRunMQ(config, 'bench-rel-rmq-basic', {
-    name: 'bench-basic', consumersCount: 1,
-  });
+  const basic: MetricGroup = {};
+  const retry: MetricGroup = {};
 
-  forceGC();
-  await sleep(1000);
-  console.log('  [reliability] RunMQ with retries...');
-  const runmqRetry = await runRunMQ(config, 'bench-rel-rmq-retry', {
-    name: 'bench-retry', consumersCount: 1, attempts: 3, attemptsDelay: 100,
-  });
+  if (isLibEnabled('runmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [reliability] RunMQ basic...');
+    const runmqBasic = await runRunMQ(config, 'bench-rel-rmq-basic', {
+      name: 'bench-basic', consumersCount: 1,
+    });
+    basic.runmq = { value: Math.round(runmqBasic), unit: 'msg/s' };
 
-  forceGC();
-  await sleep(1000);
-  console.log('  [reliability] BullMQ basic...');
-  const bullmqBasic = await runBullMQ(config, 'bench-rel-bmq-basic', {});
+    forceGC();
+    await sleep(1000);
+    console.log('  [reliability] RunMQ with retries...');
+    const runmqRetry = await runRunMQ(config, 'bench-rel-rmq-retry', {
+      name: 'bench-retry', consumersCount: 1, attempts: 3, attemptsDelay: 100,
+    });
+    retry.runmq = { value: Math.round(runmqRetry), unit: 'msg/s' };
+  }
 
-  forceGC();
-  await sleep(1000);
-  console.log('  [reliability] BullMQ with retries...');
-  const bullmqRetry = await runBullMQ(config, 'bench-rel-bmq-retry', {
-    attempts: 3, backoff: { type: 'fixed', delay: 100 },
-  });
+  if (isLibEnabled('bullmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [reliability] BullMQ basic...');
+    const bullmqBasic = await runBullMQ(config, 'bench-rel-bmq-basic', {});
+    basic.bullmq = { value: Math.round(bullmqBasic), unit: 'msg/s' };
+
+    forceGC();
+    await sleep(1000);
+    console.log('  [reliability] BullMQ with retries...');
+    const bullmqRetry = await runBullMQ(config, 'bench-rel-bmq-retry', {
+      attempts: 3, backoff: { type: 'fixed', delay: 100 },
+    });
+    retry.bullmq = { value: Math.round(bullmqRetry), unit: 'msg/s' };
+  }
 
   return {
     scenario: 'Reliability Overhead',
     description: 'Performance cost of enabling retries (3 attempts, 100ms delay). No messages intentionally failed — measures configuration overhead only.',
     metrics: {
-      'Basic (no retries)': {
-        runmq: { value: Math.round(runmqBasic), unit: 'msg/s' },
-        bullmq: { value: Math.round(bullmqBasic), unit: 'msg/s' },
-      },
-      'With Retries (3 attempts)': {
-        runmq: { value: Math.round(runmqRetry), unit: 'msg/s' },
-        bullmq: { value: Math.round(bullmqRetry), unit: 'msg/s' },
-      },
+      'Basic (no retries)': basic,
+      'With Retries (3 attempts)': retry,
     },
   };
 }

@@ -10,8 +10,8 @@
 //   Both:   100-byte JSON payload, 5,000 messages per level, 1ms simulated work
 // ============================================================================
 
-import type { QueueAdapter, ScenarioResult } from '../types.js';
-import { generatePayload, forceGC, sleep } from '../types.js';
+import type { QueueAdapter, ScenarioResult, MetricGroup } from '../types.js';
+import { generatePayload, forceGC, sleep, isLibEnabled } from '../types.js';
 
 const TOTAL_MESSAGES = 50_000;
 const CONCURRENCY_LEVELS = [1, 2, 4, 8];
@@ -67,20 +67,23 @@ export async function run(
   const metrics: ScenarioResult['metrics'] = {};
 
   for (const c of CONCURRENCY_LEVELS) {
-    forceGC();
-    await sleep(1000);
-    console.log(`  [concurrent-consumers] Concurrency=${c} — RunMQ...`);
-    const runmqResult = await runFor(runmq, c, 'runmq');
+    const group: MetricGroup = {};
 
-    forceGC();
-    await sleep(1000);
-    console.log(`  [concurrent-consumers] Concurrency=${c} — BullMQ...`);
-    const bullmqResult = await runFor(bullmq, c, 'bullmq');
+    if (isLibEnabled('runmq')) {
+      forceGC();
+      await sleep(1000);
+      console.log(`  [concurrent-consumers] Concurrency=${c} — RunMQ...`);
+      group.runmq = { value: Math.round(await runFor(runmq, c, 'runmq')), unit: 'msg/s' };
+    }
 
-    metrics[`${c} Consumer${c > 1 ? 's' : ''}`] = {
-      runmq: { value: Math.round(runmqResult), unit: 'msg/s' },
-      bullmq: { value: Math.round(bullmqResult), unit: 'msg/s' },
-    };
+    if (isLibEnabled('bullmq')) {
+      forceGC();
+      await sleep(1000);
+      console.log(`  [concurrent-consumers] Concurrency=${c} — BullMQ...`);
+      group.bullmq = { value: Math.round(await runFor(bullmq, c, 'bullmq')), unit: 'msg/s' };
+    }
+
+    metrics[`${c} Consumer${c > 1 ? 's' : ''}`] = group;
   }
 
   return {

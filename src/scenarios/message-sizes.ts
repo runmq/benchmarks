@@ -9,8 +9,8 @@
 //   Both: 5,000 messages per size, concurrency=1, batch size=500
 // ============================================================================
 
-import type { QueueAdapter, ScenarioResult } from '../types.js';
-import { generatePayload, forceGC, sleep } from '../types.js';
+import type { QueueAdapter, ScenarioResult, MetricGroup } from '../types.js';
+import { generatePayload, forceGC, sleep, isLibEnabled } from '../types.js';
 
 const BATCH_SIZE = 500;
 const SIZES = [
@@ -91,35 +91,36 @@ export async function run(
   const metrics: ScenarioResult['metrics'] = {};
 
   for (const { label, bytes, pubCount, conCount } of SIZES) {
-    forceGC();
-    await sleep(1000);
-    console.log(`  [message-sizes] ${label} publish (${pubCount.toLocaleString()} msgs) — RunMQ...`);
-    const runmqPub = await runPublish(runmq, bytes, pubCount, 'runmq');
+    const pubGroup: MetricGroup = {};
+    const conGroup: MetricGroup = {};
 
-    forceGC();
-    await sleep(1000);
-    console.log(`  [message-sizes] ${label} publish (${pubCount.toLocaleString()} msgs) — BullMQ...`);
-    const bullmqPub = await runPublish(bullmq, bytes, pubCount, 'bullmq');
+    if (isLibEnabled('runmq')) {
+      forceGC();
+      await sleep(1000);
+      console.log(`  [message-sizes] ${label} publish (${pubCount.toLocaleString()} msgs) — RunMQ...`);
+      pubGroup.runmq = { value: Math.round(await runPublish(runmq, bytes, pubCount, 'runmq')), unit: 'msg/s' };
+    }
+    if (isLibEnabled('bullmq')) {
+      forceGC();
+      await sleep(1000);
+      console.log(`  [message-sizes] ${label} publish (${pubCount.toLocaleString()} msgs) — BullMQ...`);
+      pubGroup.bullmq = { value: Math.round(await runPublish(bullmq, bytes, pubCount, 'bullmq')), unit: 'msg/s' };
+    }
+    metrics[`Publish ${label}`] = pubGroup;
 
-    metrics[`Publish ${label}`] = {
-      runmq: { value: Math.round(runmqPub), unit: 'msg/s' },
-      bullmq: { value: Math.round(bullmqPub), unit: 'msg/s' },
-    };
-
-    forceGC();
-    await sleep(1000);
-    console.log(`  [message-sizes] ${label} consume (${conCount.toLocaleString()} msgs) — RunMQ...`);
-    const runmqCon = await runConsume(runmq, bytes, conCount, 'runmq');
-
-    forceGC();
-    await sleep(1000);
-    console.log(`  [message-sizes] ${label} consume (${conCount.toLocaleString()} msgs) — BullMQ...`);
-    const bullmqCon = await runConsume(bullmq, bytes, conCount, 'bullmq');
-
-    metrics[`Consume ${label}`] = {
-      runmq: { value: Math.round(runmqCon), unit: 'msg/s' },
-      bullmq: { value: Math.round(bullmqCon), unit: 'msg/s' },
-    };
+    if (isLibEnabled('runmq')) {
+      forceGC();
+      await sleep(1000);
+      console.log(`  [message-sizes] ${label} consume (${conCount.toLocaleString()} msgs) — RunMQ...`);
+      conGroup.runmq = { value: Math.round(await runConsume(runmq, bytes, conCount, 'runmq')), unit: 'msg/s' };
+    }
+    if (isLibEnabled('bullmq')) {
+      forceGC();
+      await sleep(1000);
+      console.log(`  [message-sizes] ${label} consume (${conCount.toLocaleString()} msgs) — BullMQ...`);
+      conGroup.bullmq = { value: Math.round(await runConsume(bullmq, bytes, conCount, 'bullmq')), unit: 'msg/s' };
+    }
+    metrics[`Consume ${label}`] = conGroup;
   }
 
   return {

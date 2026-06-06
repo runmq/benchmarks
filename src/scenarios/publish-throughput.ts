@@ -15,8 +15,8 @@
 //   Both:   100-byte JSON payload, 100-message warmup, GC before each run
 // ============================================================================
 
-import type { QueueAdapter, ScenarioResult } from '../types.js';
-import { generatePayload, forceGC, sleep } from '../types.js';
+import type { QueueAdapter, ScenarioResult, MetricGroup } from '../types.js';
+import { generatePayload, forceGC, sleep, isLibEnabled } from '../types.js';
 
 const TOTAL_MESSAGES = 1_000_000;
 const BATCH_SIZE = 500;
@@ -48,24 +48,27 @@ export async function run(
   runmq: QueueAdapter,
   bullmq: QueueAdapter,
 ): Promise<ScenarioResult> {
-  forceGC();
-  await sleep(1000);
-  console.log('  [publish-throughput] Running RunMQ...');
-  const runmqResult = await runFor(runmq);
+  const metric: MetricGroup = {};
 
-  forceGC();
-  await sleep(1000);
-  console.log('  [publish-throughput] Running BullMQ...');
-  const bullmqResult = await runFor(bullmq);
+  if (isLibEnabled('runmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [publish-throughput] Running RunMQ...');
+    metric.runmq = { value: Math.round(await runFor(runmq)), unit: 'msg/s' };
+  }
+
+  if (isLibEnabled('bullmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [publish-throughput] Running BullMQ...');
+    metric.bullmq = { value: Math.round(await runFor(bullmq)), unit: 'msg/s' };
+  }
 
   return {
     scenario: 'Publish Throughput',
     description: 'Messages published per second using each library\'s optimal bulk pattern. RunMQ: loop of sync publish() with TCP batching. BullMQ: addBulk() with Redis pipelines.',
     metrics: {
-      'Messages/sec': {
-        runmq: { value: Math.round(runmqResult), unit: 'msg/s' },
-        bullmq: { value: Math.round(bullmqResult), unit: 'msg/s' },
-      },
+      'Messages/sec': metric,
     },
   };
 }

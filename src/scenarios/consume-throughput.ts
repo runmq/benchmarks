@@ -14,8 +14,8 @@
 //   Both:   100-byte JSON payload, 10,000 messages
 // ============================================================================
 
-import type { QueueAdapter, ScenarioResult } from '../types.js';
-import { generatePayload, forceGC, sleep } from '../types.js';
+import type { QueueAdapter, ScenarioResult, MetricGroup } from '../types.js';
+import { generatePayload, forceGC, sleep, isLibEnabled } from '../types.js';
 
 const TOTAL_MESSAGES = 100_000;
 const WARMUP = 100;
@@ -86,24 +86,27 @@ export async function run(
   runmq: QueueAdapter,
   bullmq: QueueAdapter,
 ): Promise<ScenarioResult> {
-  forceGC();
-  await sleep(1000);
-  console.log('  [consume-throughput] Running RunMQ...');
-  const runmqResult = await runFor(runmq, TOPIC_RUNMQ);
+  const metric: MetricGroup = {};
 
-  forceGC();
-  await sleep(1000);
-  console.log('  [consume-throughput] Running BullMQ...');
-  const bullmqResult = await runFor(bullmq, TOPIC_BULLMQ);
+  if (isLibEnabled('runmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [consume-throughput] Running RunMQ...');
+    metric.runmq = { value: Math.round(await runFor(runmq, TOPIC_RUNMQ)), unit: 'msg/s' };
+  }
+
+  if (isLibEnabled('bullmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [consume-throughput] Running BullMQ...');
+    metric.bullmq = { value: Math.round(await runFor(bullmq, TOPIC_BULLMQ)), unit: 'msg/s' };
+  }
 
   return {
     scenario: 'Consume Throughput',
     description: 'Messages consumed per second with a single no-op consumer. Measured from first to last message consumed (excludes publish time). Includes consumer warmup.',
     metrics: {
-      'Messages/sec': {
-        runmq: { value: Math.round(runmqResult), unit: 'msg/s' },
-        bullmq: { value: Math.round(bullmqResult), unit: 'msg/s' },
-      },
+      'Messages/sec': metric,
     },
   };
 }
