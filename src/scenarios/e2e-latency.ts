@@ -28,8 +28,8 @@
 //   Both:   100-byte JSON payload, 1,000 messages, 5ms inter-message delay
 // ============================================================================
 
-import type { QueueAdapter, ScenarioResult } from '../types.js';
-import { generatePayload, percentile, forceGC, sleep } from '../types.js';
+import type { QueueAdapter, ScenarioResult, MetricGroup } from '../types.js';
+import { generatePayload, percentile, forceGC, sleep, isLibEnabled } from '../types.js';
 
 const TOTAL_MESSAGES = 1_000;
 const INTER_MESSAGE_DELAY_MS = 5;
@@ -101,36 +101,38 @@ export async function run(
   runmq: QueueAdapter,
   bullmq: QueueAdapter,
 ): Promise<ScenarioResult> {
-  forceGC();
-  await sleep(1000);
-  console.log('  [e2e-latency] Running RunMQ...');
-  const runmqResult = await runFor(runmq, TOPIC_RUNMQ);
+  let runmqResult: LatencyResult | undefined;
+  let bullmqResult: LatencyResult | undefined;
 
-  forceGC();
-  await sleep(1000);
-  console.log('  [e2e-latency] Running BullMQ...');
-  const bullmqResult = await runFor(bullmq, TOPIC_BULLMQ);
+  if (isLibEnabled('runmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [e2e-latency] Running RunMQ...');
+    runmqResult = await runFor(runmq, TOPIC_RUNMQ);
+  }
+
+  if (isLibEnabled('bullmq')) {
+    forceGC();
+    await sleep(1000);
+    console.log('  [e2e-latency] Running BullMQ...');
+    bullmqResult = await runFor(bullmq, TOPIC_BULLMQ);
+  }
+
+  const metricFor = (key: keyof LatencyResult): MetricGroup => {
+    const group: MetricGroup = {};
+    if (runmqResult) group.runmq = { value: parseFloat(runmqResult[key].toFixed(2)), unit: 'ms' };
+    if (bullmqResult) group.bullmq = { value: parseFloat(bullmqResult[key].toFixed(2)), unit: 'ms' };
+    return group;
+  };
 
   return {
     scenario: 'End-to-End Latency',
     description: 'User-observable latency: time from calling publish API to consumer handler firing. Both measured identically — timestamp before publish call. Lower is better.',
     metrics: {
-      'Mean Latency': {
-        runmq: { value: parseFloat(runmqResult.mean.toFixed(2)), unit: 'ms' },
-        bullmq: { value: parseFloat(bullmqResult.mean.toFixed(2)), unit: 'ms' },
-      },
-      'P50 Latency': {
-        runmq: { value: parseFloat(runmqResult.p50.toFixed(2)), unit: 'ms' },
-        bullmq: { value: parseFloat(bullmqResult.p50.toFixed(2)), unit: 'ms' },
-      },
-      'P95 Latency': {
-        runmq: { value: parseFloat(runmqResult.p95.toFixed(2)), unit: 'ms' },
-        bullmq: { value: parseFloat(bullmqResult.p95.toFixed(2)), unit: 'ms' },
-      },
-      'P99 Latency': {
-        runmq: { value: parseFloat(runmqResult.p99.toFixed(2)), unit: 'ms' },
-        bullmq: { value: parseFloat(bullmqResult.p99.toFixed(2)), unit: 'ms' },
-      },
+      'Mean Latency': metricFor('mean'),
+      'P50 Latency': metricFor('p50'),
+      'P95 Latency': metricFor('p95'),
+      'P99 Latency': metricFor('p99'),
     },
   };
 }

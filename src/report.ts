@@ -5,7 +5,7 @@ import type { ScenarioResult } from './types.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-export function generateReport(results: ScenarioResult[]): string {
+export function generateReport(results: ScenarioResult[], outputName = ''): string {
   const timestamp = new Date().toISOString();
   const dataJson = JSON.stringify(results, null, 2);
 
@@ -153,11 +153,11 @@ export function generateReport(results: ScenarioResult[]): string {
 </div>
 
 <div class="legend">
-  <div class="legend-item">
+  <div class="legend-item" id="legend-runmq">
     <div class="legend-dot" style="background: var(--runmq)"></div>
     RunMQ <span style="color: var(--muted); font-weight: 400; font-size: 0.85rem">(RabbitMQ)</span>
   </div>
-  <div class="legend-item">
+  <div class="legend-item" id="legend-bullmq">
     <div class="legend-dot" style="background: var(--bullmq)"></div>
     BullMQ <span style="color: var(--muted); font-weight: 400; font-size: 0.85rem">(Redis)</span>
   </div>
@@ -194,6 +194,12 @@ const results = ${dataJson};
 const chartsEl = document.getElementById('charts');
 const summaryEl = document.getElementById('summary');
 
+// Which libraries appear anywhere in the results — hide the absent one's legend.
+const anyRunmq = results.some(r => Object.values(r.metrics).some(g => g.runmq));
+const anyBullmq = results.some(r => Object.values(r.metrics).some(g => g.bullmq));
+if (!anyRunmq) { const el = document.getElementById('legend-runmq'); if (el) el.style.display = 'none'; }
+if (!anyBullmq) { const el = document.getElementById('legend-bullmq'); if (el) el.style.display = 'none'; }
+
 function isLowerBetter(scenario, metric) {
   return scenario.includes('Latency') || metric.includes('Latency');
 }
@@ -203,9 +209,12 @@ results.forEach((result, idx) => {
   card.className = 'card';
 
   const labels = Object.keys(result.metrics);
-  const runmqValues = labels.map(k => result.metrics[k].runmq.value);
-  const bullmqValues = labels.map(k => result.metrics[k].bullmq.value);
-  const unit = result.metrics[labels[0]].runmq.unit;
+  const hasRunmq = labels.some(k => result.metrics[k].runmq);
+  const hasBullmq = labels.some(k => result.metrics[k].bullmq);
+  const runmqValues = labels.map(k => result.metrics[k].runmq ? result.metrics[k].runmq.value : null);
+  const bullmqValues = labels.map(k => result.metrics[k].bullmq ? result.metrics[k].bullmq.value : null);
+  const firstGroup = result.metrics[labels[0]];
+  const unit = (firstGroup.runmq || firstGroup.bullmq || { unit: '' }).unit;
 
   const desc = result.description || '';
 
@@ -220,34 +229,38 @@ results.forEach((result, idx) => {
 
   const useLineChart = labels.length > 3 && result.scenario.includes('Concurrent');
   const ctx = document.getElementById('chart-' + idx).getContext('2d');
+  const datasets = [];
+  if (hasRunmq) {
+    datasets.push({
+      label: 'RunMQ',
+      data: runmqValues,
+      backgroundColor: RUNMQ_COLOR + '99',
+      borderColor: RUNMQ_COLOR,
+      borderWidth: 2,
+      borderRadius: 4,
+      tension: 0.3,
+      pointRadius: 5,
+      pointHoverRadius: 7,
+    });
+  }
+  if (hasBullmq) {
+    datasets.push({
+      label: 'BullMQ',
+      data: bullmqValues,
+      backgroundColor: BULLMQ_COLOR + '99',
+      borderColor: BULLMQ_COLOR,
+      borderWidth: 2,
+      borderRadius: 4,
+      tension: 0.3,
+      pointRadius: 5,
+      pointHoverRadius: 7,
+    });
+  }
   new Chart(ctx, {
     type: useLineChart ? 'line' : 'bar',
     data: {
       labels,
-      datasets: [
-        {
-          label: 'RunMQ',
-          data: runmqValues,
-          backgroundColor: RUNMQ_COLOR + '99',
-          borderColor: RUNMQ_COLOR,
-          borderWidth: 2,
-          borderRadius: 4,
-          tension: 0.3,
-          pointRadius: 5,
-          pointHoverRadius: 7,
-        },
-        {
-          label: 'BullMQ',
-          data: bullmqValues,
-          backgroundColor: BULLMQ_COLOR + '99',
-          borderColor: BULLMQ_COLOR,
-          borderWidth: 2,
-          borderRadius: 4,
-          tension: 0.3,
-          pointRadius: 5,
-          pointHoverRadius: 7,
-        },
-      ],
+      datasets,
     },
     options: {
       responsive: true,
@@ -257,11 +270,11 @@ results.forEach((result, idx) => {
         tooltip: {
           callbacks: {
             label: (ctx) => {
-              const dsIdx = ctx.datasetIndex;
               const dataIdx = ctx.dataIndex;
               const metricKey = labels[dataIdx];
-              const lib = dsIdx === 0 ? 'runmq' : 'bullmq';
-              const sd = result.metrics[metricKey][lib].stddev;
+              const lib = ctx.dataset.label === 'RunMQ' ? 'runmq' : 'bullmq';
+              const entry = result.metrics[metricKey][lib];
+              const sd = entry ? entry.stddev : undefined;
               const sdStr = sd ? \` ±\${sd.toLocaleString()}\` : '';
               return \`\${ctx.dataset.label}: \${ctx.parsed.y.toLocaleString()}\${sdStr} \${unit}\`;
             },
@@ -318,9 +331,33 @@ let tableHTML = \`
   <tbody>
 \`;
 
+function cell(entry, cls) {
+  if (!entry) return '<td style="color:var(--muted)">—</td>';
+  const sd = entry.stddev ? \` <span style="color:var(--muted);font-weight:400">±\${entry.stddev.toLocaleString()}</span>\` : '';
+  return \`<td \${cls}>\${entry.value.toLocaleString()} \${entry.unit}\${sd}</td>\`;
+}
+
 results.forEach(result => {
   Object.entries(result.metrics).forEach(([metric, group]) => {
     const lowerBetter = isLowerBetter(result.scenario, metric);
+    const both = group.runmq && group.bullmq;
+
+    // With only one library present there is nothing to compare against.
+    if (!both) {
+      const onlyClass = group.runmq ? 'class="faster faster-runmq"' : group.bullmq ? 'class="faster faster-bullmq"' : '';
+      tableHTML += \`
+        <tr>
+          <td>\${result.scenario}</td>
+          <td>\${metric}\${lowerBetter ? ' (lower is better)' : ''}</td>
+          \${cell(group.runmq, onlyClass)}
+          \${cell(group.bullmq, onlyClass)}
+          <td style="color:var(--muted)">—</td>
+          <td style="color:var(--muted)">—</td>
+        </tr>
+      \`;
+      return;
+    }
+
     let faster;
     if (lowerBetter) {
       faster = group.runmq.value <= group.bullmq.value ? 'RunMQ' : 'BullMQ';
@@ -333,15 +370,12 @@ results.forEach(result => {
     const diff = pctDiff(group.runmq.value, group.bullmq.value, lowerBetter);
     const diffClass = diff.pct > 0 ? 'faster-runmq' : diff.pct < 0 ? 'faster-bullmq' : '';
 
-    const rSd = group.runmq.stddev ? \` <span style="color:var(--muted);font-weight:400">±\${group.runmq.stddev.toLocaleString()}</span>\` : '';
-    const bSd = group.bullmq.stddev ? \` <span style="color:var(--muted);font-weight:400">±\${group.bullmq.stddev.toLocaleString()}</span>\` : '';
-
     tableHTML += \`
       <tr>
         <td>\${result.scenario}</td>
         <td>\${metric}\${lowerBetter ? ' (lower is better)' : ''}</td>
-        <td \${rClass}>\${group.runmq.value.toLocaleString()} \${group.runmq.unit}\${rSd}</td>
-        <td \${bClass}>\${group.bullmq.value.toLocaleString()} \${group.bullmq.unit}\${bSd}</td>
+        \${cell(group.runmq, rClass)}
+        \${cell(group.bullmq, bClass)}
         <td class="faster \${diffClass}">\${diff.label}</td>
         <td class="faster \${fasterClass}">\${faster}</td>
       </tr>
@@ -358,11 +392,12 @@ summaryEl.innerHTML = tableHTML;
 
   const outDir = join(__dirname, '..', 'results');
   try { mkdirSync(outDir, { recursive: true }); } catch { /* exists */ }
-  const outPath = join(outDir, 'report.html');
+  const suffix = outputName ? `-${outputName}` : '';
+  const outPath = join(outDir, `report${suffix}.html`);
   writeFileSync(outPath, html, 'utf-8');
 
-  // Also write raw JSON for downstream analysis
-  writeFileSync(join(outDir, 'results.json'), dataJson, 'utf-8');
+  // Also write raw JSON for downstream analysis (and for --compare baselines).
+  writeFileSync(join(outDir, `results${suffix}.json`), dataJson, 'utf-8');
 
   return outPath;
 }

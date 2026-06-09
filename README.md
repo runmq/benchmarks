@@ -62,6 +62,42 @@ node --expose-gc dist/runner.js --list         # list available scenarios
 
 Per-scenario npm shortcuts: `bench:publish`, `bench:consume`, `bench:e2e`, `bench:concurrent`, `bench:sizes`, `bench:reliability`. All accept extra flags after `--`, e.g. `npm run bench:e2e -- --runs=10`.
 
+### Selecting Libraries (run RunMQ alone)
+
+By default both contenders run. To benchmark **one library on its own** — useful
+for quickly measuring the impact of a RunMQ-internal change without paying for
+BullMQ's (much slower) consumer side every run — use `LIBS` / `--libs`:
+
+Library keys: `runmq`, `bullmq` (or `both`/`all`).
+
+```bash
+LIBS=runmq ./run-local.sh                       # RunMQ only, Dockerized local build
+npm run bench:runmq                              # RunMQ only, direct (needs local RabbitMQ)
+node --expose-gc dist/runner.js --libs=runmq --scenarios=consume,concurrent,reliability
+```
+
+When only RunMQ is selected, the report/summary omit BullMQ entirely (no empty
+comparison columns), and a RunMQ-only run does not require Redis to be reachable.
+
+### Measuring Before/After a Change
+
+To compare RunMQ against itself across a code change, name each run's output with
+`OUT` and have the second run print a delta table with `COMPARE`:
+
+```bash
+# 1. Baseline, before your change (writes results-before.json / report-before.html)
+LIBS=runmq OUT=before SCENARIOS=consume,concurrent,reliability ./run-local.sh
+
+# 2. Apply your change to ../queue, then:
+LIBS=runmq OUT=after COMPARE=before SCENARIOS=consume,concurrent,reliability ./run-local.sh
+```
+
+The second run writes `results-after.json` / `report-after.html` and prints a
+before→after table (Δ%, sign-adjusted so positive always means improvement).
+`COMPARE` accepts a label (loads `results-<label>.json`) or a path to a results
+JSON. `OUT`/`COMPARE` work with any `LIBS`/`SCENARIOS` selection. Labeled output
+files (`results-*.json`, `report-*.html`) are gitignored.
+
 ### Manual Run
 
 ```bash

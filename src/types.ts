@@ -41,8 +41,10 @@ export interface ScenarioResult {
 }
 
 export interface MetricGroup {
-  runmq: MetricValue;
-  bullmq: MetricValue;
+  // Optional: a library is omitted when it isn't part of the selected LIBS set
+  // (e.g. running RunMQ alone to measure a RunMQ-internal change).
+  runmq?: MetricValue;
+  bullmq?: MetricValue;
 }
 
 export interface MetricValue {
@@ -63,6 +65,36 @@ export function getConfig(): BenchmarkConfig {
     redisHost: process.env.REDIS_HOST || 'localhost',
     redisPort: parseInt(process.env.REDIS_PORT || '6379', 10),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Library selection
+// ---------------------------------------------------------------------------
+// Which contenders to run. Defaults to both. Set LIBS=runmq to benchmark RunMQ
+// alone — useful for fast before/after measurement of RunMQ-internal changes
+// without paying for BullMQ's (much slower) consumer side every run.
+//
+// The runner resolves the --libs CLI flag into process.env.LIBS before any
+// scenario runs, so scenarios only need to read this helper.
+
+export type LibName = 'runmq' | 'bullmq';
+
+const ALL_LIBS: LibName[] = ['runmq', 'bullmq'];
+
+export function selectedLibs(): LibName[] {
+  const raw = (process.env.LIBS || '').trim().toLowerCase();
+  if (!raw || raw === 'all' || raw === 'both') return ALL_LIBS;
+  const out: LibName[] = [];
+  for (const tok of raw.split(',').map(s => s.trim()).filter(Boolean)) {
+    if (tok === 'runmq' || tok === 'rmq') out.push('runmq');
+    else if (tok === 'bullmq' || tok === 'bmq') out.push('bullmq');
+  }
+  // Fall back to both if the value was unrecognized rather than running nothing.
+  return out.length ? ALL_LIBS.filter(l => out.includes(l)) : ALL_LIBS;
+}
+
+export function isLibEnabled(name: LibName): boolean {
+  return selectedLibs().includes(name);
 }
 
 // ---------------------------------------------------------------------------

@@ -34,13 +34,15 @@ cleanup() {
 trap cleanup EXIT
 
 echo ""
-echo "Scenarios: ${SCENARIOS:-all}    Runs: ${RUNS:-3}"
+echo "Scenarios: ${SCENARIOS:-all}    Runs: ${RUNS:-3}    Libs: ${LIBS:-both}"
 echo "Starting benchmark (this may take several minutes)..."
 echo ""
 
-# Pass SCENARIOS / RUNS to the container. Example:
+# Pass SCENARIOS / RUNS / LIBS / OUT / COMPARE to the container. Examples:
 #   SCENARIOS=publish,e2e RUNS=5 ./run-local.sh
-SCENARIOS="${SCENARIOS:-}" RUNS="${RUNS:-}" \
+#   LIBS=runmq OUT=before ./run-local.sh                  # RunMQ-only baseline
+#   LIBS=runmq OUT=after COMPARE=before ./run-local.sh    # compare to baseline
+SCENARIOS="${SCENARIOS:-}" RUNS="${RUNS:-}" LIBS="${LIBS:-}" OUT="${OUT:-}" COMPARE="${COMPARE:-}" \
   docker compose \
     -f docker-compose.yml \
     -f docker-compose.local.yml \
@@ -48,7 +50,8 @@ SCENARIOS="${SCENARIOS:-}" RUNS="${RUNS:-}" \
 
 echo ""
 
-REPORT="$SCRIPT_DIR/results/report.html"
+# Open the labeled report when OUT is set, otherwise the default.
+REPORT="$SCRIPT_DIR/results/report${OUT:+-$OUT}.html"
 if [ -f "$REPORT" ]; then
   echo "Report generated: $REPORT"
   if command -v open &> /dev/null; then

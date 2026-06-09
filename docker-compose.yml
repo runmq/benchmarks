@@ -63,6 +63,9 @@ services:
       REDIS_PORT: 6379
       SCENARIOS: ${SCENARIOS:-}
       RUNS: ${RUNS:-}
+      LIBS: ${LIBS:-}
+      OUT: ${OUT:-}
+      COMPARE: ${COMPARE:-}
     deploy:
       resources:
         limits:

@@ -6,19 +6,22 @@ cd "$SCRIPT_DIR"
 
 echo "=== RunMQ vs BullMQ Benchmark ==="
 echo ""
-echo "Scenarios: ${SCENARIOS:-all}    Runs: ${RUNS:-3}"
+echo "Scenarios: ${SCENARIOS:-all}    Runs: ${RUNS:-3}    Libs: ${LIBS:-both}"
 echo "Starting benchmark (this may take several minutes)..."
 echo ""
 
-# SCENARIOS / RUNS env vars are passed through to the container via
-# docker-compose.yml. Example:
+# SCENARIOS / RUNS / LIBS / OUT / COMPARE env vars are passed through to the
+# container via docker-compose.yml. Examples:
 #   SCENARIOS=publish,e2e RUNS=5 ./run.sh
-SCENARIOS="${SCENARIOS:-}" RUNS="${RUNS:-}" \
+#   LIBS=runmq OUT=before ./run.sh            # RunMQ-only baseline
+#   LIBS=runmq OUT=after COMPARE=before ./run.sh   # compare to the baseline
+SCENARIOS="${SCENARIOS:-}" RUNS="${RUNS:-}" LIBS="${LIBS:-}" OUT="${OUT:-}" COMPARE="${COMPARE:-}" \
   docker compose up --build --abort-on-container-exit benchmark
 
 echo ""
 
-REPORT="$SCRIPT_DIR/results/report.html"
+# Open the labeled report when OUT is set, otherwise the default.
+REPORT="$SCRIPT_DIR/results/report${OUT:+-$OUT}.html"
 if [ -f "$REPORT" ]; then
   echo "Report generated: $REPORT"
   # Open in browser on macOS
